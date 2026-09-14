@@ -83,6 +83,7 @@
 
 <script>
 const STORAGE_KEY = "room206_user";
+const API_BASE = {{ request.script_root | tojson }};
 let currentUser = null; // {id, name, passphrase}
 
 // ---------------------------------------------------------------------------
@@ -90,7 +91,7 @@ let currentUser = null; // {id, name, passphrase}
 // ---------------------------------------------------------------------------
 
 async function validatePassphrase(passphrase) {
-  const res = await fetch("/api/whoami", {
+  const res = await fetch(API_BASE + "/api/whoami", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
     body: JSON.stringify({passphrase}),
@@ -183,10 +184,11 @@ function buildTable(week, users, isThisWeek) {
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.checked = isBooked;
-      cb.disabled = (user.id !== currentUser.id);
+      const canEdit = currentUser.can_edit.includes(user.id);
+      cb.disabled = !canEdit;
 
-      if (user.id === currentUser.id) {
-        cb.addEventListener("change", () => toggleBooking(day.date, cb));
+      if (canEdit) {
+        cb.addEventListener("change", () => toggleBooking(user.id, day.date, cb));
       }
 
       td.appendChild(cb);
@@ -211,7 +213,7 @@ async function render() {
   const app = document.getElementById("app");
   app.innerHTML = "";
 
-  const res = await fetch("/api/state");
+  const res = await fetch(API_BASE + "/api/state");
   const data = await res.json();
 
   for (let i = 0; i < data.weeks.length; i++) {
@@ -223,13 +225,13 @@ async function render() {
 // Booking toggle
 // ---------------------------------------------------------------------------
 
-async function toggleBooking(date, checkbox) {
+async function toggleBooking(userId, date, checkbox) {
   checkbox.disabled = true;
   try {
-    const res = await fetch("/api/toggle", {
+    const res = await fetch(API_BASE + "/api/toggle", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({passphrase: currentUser.passphrase, date}),
+      body: JSON.stringify({passphrase: currentUser.passphrase, user_id: userId, date}),
     });
     const data = await res.json();
     if (!res.ok) {

@@ -4,8 +4,10 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from flask import Flask, g, jsonify, render_template, request
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 app = Flask(__name__)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_prefix=1)
 BASE_DIR = Path(__file__).parent
 DB_PATH = BASE_DIR / "bookings.db"
 MAX_SEATS = 4
@@ -32,6 +34,21 @@ def load_users(path: Path) -> dict:
 
 USERS = load_users(BASE_DIR / "users.json")
 USERS_BY_ID = {u["id"]: u["name"] for u in USERS.values()}
+USER_IDS_BY_NAME = {name: uid for uid, name in USERS_BY_ID.items()}
+
+# Users who may also edit other users' attendance, by name (e.g. car-sharing).
+DELEGATES = {
+    "Thanasis": ["Kostas"],
+}
+
+
+def editable_user_ids(user: dict) -> list[int]:
+    """IDs whose bookings the given user may toggle (always includes themselves)."""
+    ids = [user["id"]]
+    for name in DELEGATES.get(user["name"], []):
+        if name in USER_IDS_BY_NAME:
+            ids.append(USER_IDS_BY_NAME[name])
+    return ids
 
 
 # ---------------------------------------------------------------------------
@@ -99,7 +116,7 @@ def whoami():
     user = USERS.get(passphrase)
     if not user:
         return jsonify({"error": "Invalid passphrase"}), 401
-    return jsonify({"id": user["id"], "name": user["name"]})
+    return jsonify({"id": user["id"], "name": user["name"], "can_edit": editable_user_ids(user)})
 
 
 @app.get("/api/state")
@@ -136,26 +153,30 @@ def toggle():
     if not user:
         return jsonify({"error": "Invalid passphrase"}), 401
 
+    target_id = data.get("user_id", user["id"])
+    if target_id not in editable_user_ids(user):
+        return jsonify({"error": "Not allowed to edit this user"}), 403
+
     if booking_date not in valid_dates():
         return jsonify({"error": "Date out of range"}), 400
 
     db = get_db()
     existing = db.execute(
         "SELECT 1 FROM bookings WHERE user_id = ? AND date = ?",
-        (user["id"], booking_date),
+        (target_id, booking_date),
     ).fetchone()
 
     if existing:
         db.execute(
             "DELETE FROM bookings WHERE user_id = ? AND date = ?",
-            (user["id"], booking_date),
+            (target_id, booking_date),
         )
         db.commit()
         return jsonify({"action": "removed"})
     else:
         db.execute(
             "INSERT INTO bookings (user_id, date) VALUES (?, ?)",
-            (user["id"], booking_date),
+            (target_id, booking_date),
         )
         db.commit()
         seat_count = db.execute(
